@@ -89,7 +89,7 @@ void main() {
       expect(duplicate, isNull);
     });
 
-    test('computes daily, monthly, and yearly analytics and exports CSV', () {
+    test('computes daily, monthly, and yearly analytics and exports PDF', () async {
       final now = DateTime.now();
       final daily = repo.computeAnalytics(
         granularity: AnalyticsGranularity.daily,
@@ -110,17 +110,44 @@ void main() {
       expect(monthly.totalExpense, greaterThan(0));
       expect(monthly.totalIncome, greaterThan(0));
 
-      const csvService = CsvExportService();
-      final txCsv = csvService.buildTransactionsCsv(
+      const pdfService = PdfExportService();
+      final txDoc = await pdfService.buildTransactionsPdf(
         transactions: repo.transactions,
         categoriesById: repo.categoriesById,
         walletsById: repo.walletsById,
       );
-      final analyticsCsv = csvService.buildAnalyticsSummaryCsv(snapshot: monthly);
+      final analyticsDoc =
+          await pdfService.buildAnalyticsSummaryPdf(snapshot: monthly);
+      final planningDoc = await pdfService.buildPlanningPdf(
+        budgets: repo.budgets,
+        bills: repo.bills,
+        loans: repo.loans,
+        categoriesById: repo.categoriesById,
+        walletsById: repo.walletsById,
+        budgetSpentById: {
+          for (final b in repo.budgets) b.id: repo.spentForBudget(b),
+        },
+      );
 
-      expect(txCsv, contains('ID,Date,Type,Title'));
-      expect(analyticsCsv, contains('Zentra Analytics Report'));
-      expect(analyticsCsv, contains('Monthly'));
+      expect(utf8.decode(txDoc.bytes.sublist(0, 5)), '%PDF-');
+      expect(utf8.decode(analyticsDoc.bytes.sublist(0, 5)), '%PDF-');
+      expect(utf8.decode(planningDoc.bytes.sublist(0, 5)), '%PDF-');
+      expect(txDoc.pageCount, greaterThanOrEqualTo(1));
+      expect(analyticsDoc.pageCount, greaterThanOrEqualTo(1));
+      expect(planningDoc.pageCount, greaterThanOrEqualTo(1));
+
+      final tempDir = await Directory.systemTemp.createTemp('zentra_pdf_test_');
+      try {
+        final saved = await pdfService.savePdfFile(
+          prefix: 'zentra_test',
+          document: txDoc,
+          directoryOverride: tempDir,
+        );
+        expect(saved.fileName.endsWith('.pdf'), isTrue);
+        expect(await File(saved.filePath).exists(), isTrue);
+      } finally {
+        await tempDir.delete(recursive: true);
+      }
     });
 
     test('marking a recurring bill paid creates expense and advances due date', () async {
